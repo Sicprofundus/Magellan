@@ -2,22 +2,28 @@ local imgui = require("ImGui")
 local imTheme = {}
 local themeFile = "themes"
 
-function imTheme.new(themeName, themeFunction)
-   local themeColors = {}
-
+-- theme is a theme name, or a function returning the name of the theme to draw with each frame.
+-- 'System' and names not in the theme file draw with the ImGui default colors.
+function imTheme.new(theme, themeFunction)
    local success, loadedThemes = pcall(require, themeFile)
-   if success and type(loadedThemes) == "table" then
-      local selectedTheme = loadedThemes[themeName]
-      if selectedTheme then
-         themeColors = selectedTheme
-      else
-         printf("\ay[imTheme]\ax Theme \aw%s\ax not found in the theme file. Attempting to use default theme.", themeName)
-      end
-   else
-      print("\ay[imTheme]\ax Theme file \aw%s\ax not found or invalid format. Using System theme.")
+   if not success or type(loadedThemes) ~= "table" then
+      printf("\ay[imTheme]\ax Theme file \aw%s\ax not found or invalid format. Using System theme.", themeFile)
+      loadedThemes = {}
    end
 
+   local currentName = nil
+   local themeColors = {}
+
    return function()
+      local themeName = type(theme) == "function" and theme() or theme
+      if themeName ~= currentName then
+         currentName = themeName
+         themeColors = loadedThemes[themeName] or {}
+         if not loadedThemes[themeName] and themeName ~= "System" then
+            printf("\ay[imTheme]\ax Theme \aw%s\ax not found in the theme file. Using System theme.", themeName)
+         end
+      end
+
       local numThemeColors = 0
       for col, values in pairs(themeColors) do
          if ImGuiCol[col] then

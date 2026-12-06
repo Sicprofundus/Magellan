@@ -9,9 +9,6 @@ local zones = require('zones')
 -- Import special Ladon zone file
 local ladon_zones = require('ladonzones')
 
--- Libaray used to read/write ini files
-local lip = require('LIP')
-
 -- Define some icons
 local icons = {
    FA_PLAY = '\xef\x81\x8b',
@@ -29,7 +26,7 @@ local application_name = 'Magellan'
 local search_term = ''
 local dest = ''
 local dest_name = ''
-local window_height = nil
+local window_height = 500
 local collapsed_window_height = 110
 
 local waypoint_name = ''
@@ -53,7 +50,12 @@ if args[1] == 'help' then
    return
 end
 
-local themeName = args[1] or 'Default'
+local themeName = args[1]
+
+-- Theme names for the Themes tab, with 'System' for the ImGui default colors
+local theme_names = imTheme.getThemeNames('themes')
+table.sort(theme_names)
+table.insert(theme_names, 'System')
 
 local function CompareWithSortSpecs(a, b)
    for n = 1, current_sort_specs.SpecsCount, 1 do
@@ -99,57 +101,72 @@ local function file_exists(path)
    end
 end
 
-local function reload_waypoints()
-   local config_dir = mq.configDir:gsub('\\', '/') .. '/'
-   print('\am[Magellan]\ax Reloading MQ2Nav Waypoints')
-   local waypoints_file = 'mq2nav.ini'
-   local waypoints_path = config_dir .. waypoints_file
+-- Reads an ini file into a table of sections, each a table of key/value pairs.
+-- Numeric keys and values become numbers; 'true' and 'false' become booleans.
+local function read_ini(path)
+   local data = {}
+   local section
+   for line in io.lines(path) do
+      local name = line:match('^%[([^%[%]]+)%]$')
+      if name then
+         section = tonumber(name) or name
+         data[section] = data[section] or {}
+      end
+      local key, value = line:match("^([%w|_'.%s-]+)=%s-(.+)$")
+      if section and key and value then
+         if tonumber(value) then
+            value = tonumber(value)
+         elseif value == 'true' then
+            value = true
+         elseif value == 'false' then
+            value = false
+         end
+         data[section][tonumber(key) or key] = value
+      end
+   end
+   return data
+end
 
+local function load_waypoints()
+   local waypoints_path = mq.configDir .. '/mq2nav.ini'
    if file_exists(waypoints_path) then
-      waypoints = lip.load(waypoints_path)
+      waypoints = read_ini(waypoints_path)
    else
       waypoints = {}
    end
 end
 
-local function load_settings()
-   local config_dir = mq.configDir:gsub('\\', '/') .. '/'
-
-   print('\am[Magellan]\ax Loading MQ2Nav Waypoints')
-   local waypoints_file = 'mq2nav.ini'
-   local waypoints_path = config_dir .. waypoints_file
-
-   if file_exists(waypoints_path) then
-      waypoints = lip.load(waypoints_path)
-   else
-      waypoints = {}
-   end
-
-   print('\am[Magellan]\ax Loading Group Settings')
-   local settings_file = string.format('%s.ini', application_name)
-   Settings_path = config_dir .. settings_file
-
-   if file_exists(Settings_path) then
-      Settings = lip.load(Settings_path)
-      is_group = Settings.Magellan.group
-      if not Settings.Favorites then
-         Settings.Favorites = { 'Plane of Knowledge' }
-         lip.save(Settings_path, Settings)
-      end
-   else
-      Settings = {
-         Magellan = {
-            group = false
-         },
-         Favorites = {}
-      }
-      lip.save(Settings_path, Settings)
-   end
+local function reload_waypoints()
+   print('\am[Magellan]\ax Reloading MQ2Nav Waypoints')
+   load_waypoints()
 end
 
 local function save_settings()
    print('\am[Magellan]\ax Saving Settings')
-   lip.save(Settings_path, Settings)
+   mq.pickle(Settings_path, Settings)
+end
+
+local function load_settings()
+   print('\am[Magellan]\ax Loading MQ2Nav Waypoints')
+   load_waypoints()
+
+   print('\am[Magellan]\ax Loading Group Settings')
+   Settings_path = string.format('%s/%s.lua', mq.configDir, application_name)
+   local ini_path = string.format('%s/%s.ini', mq.configDir, application_name)
+
+   local settings_file = loadfile(Settings_path)
+   if settings_file then
+      Settings = settings_file()
+   elseif file_exists(ini_path) then
+      -- Carry over settings saved in the ini format
+      Settings = read_ini(ini_path)
+   end
+
+   if type(Settings) ~= 'table' then Settings = {} end
+   Settings.Magellan = Settings.Magellan or { group = false }
+   Settings.Favorites = Settings.Favorites or {}
+   is_group = Settings.Magellan.group == true
+   if not settings_file then save_settings() end
 end
 
 -- Flattens and sorts the hierachtical list into a simple list of tables holding zone information
@@ -191,6 +208,24 @@ end
 
 -- Go ahead and create/load settings file
 load_settings()
+
+-- A known theme given on the command line becomes the saved theme
+local function is_theme(name)
+   for _, theme in ipairs(theme_names) do
+      if theme == name then return true end
+   end
+   return false
+end
+
+if themeName and is_theme(themeName) then
+   Settings.Magellan.theme = themeName
+   save_settings()
+else
+   if themeName then
+      printf('\am[Magellan]\ax Theme \aw%s\ax not found. Use \ag/lua run magellan help\ax to list themes.', themeName)
+   end
+   themeName = Settings.Magellan.theme or 'Default'
+end
 
 --- Create a nice alphabetical listing of zones
 local ordered_zones = flatten(zones, Settings.Favorites)
@@ -239,11 +274,18 @@ local function createSelectable(index, zone)
    return zone
 end
 
+-- True when the filter is shorter than two characters, or appears in the zone's long or short name.
+-- The filter is matched as plain text, so names like 'Kithicor Forest (A)' can be searched.
+local function matches_search(name, shortname)
+   if #search_term < 2 then return true end
+   local term = search_term:lower()
+   return name:lower():find(term, 1, true) ~= nil or shortname:lower():find(term, 1, true) ~= nil
+end
+
 -- As the function name implies, this is the main function that draws our window
 local function draw_main_window()
    if is_open then
-      imgui.SetWindowSize(800, 500, ImGuiCond.Once)
-      if imgui.GetWindowHeight() > collapsed_window_height then window_height = imgui.GetWindowHeight() end
+      imgui.SetNextWindowSize(800, collapsed_window_height, ImGuiCond.FirstUseEver)
 
       is_open, is_drawn = imgui.Begin(window_title, is_open)
       if is_drawn then
@@ -273,7 +315,13 @@ local function draw_main_window()
          end
 
          if imgui.CollapsingHeader('Zone List (click to toggle)') then
-            imgui.SetWindowSize(imgui.GetWindowWidth(), window_height or collapsed_window_height)
+            -- Remember the expanded height the user drags to; restore it when the list is opened
+            local height = imgui.GetWindowHeight()
+            if height > collapsed_window_height then
+               window_height = height
+            else
+               imgui.SetWindowSize(imgui.GetWindowWidth(), window_height)
+            end
 
             search_term = imgui.InputText('Filter', search_term)
             imgui.SameLine()
@@ -289,8 +337,7 @@ local function draw_main_window()
                imgui.BeginChild('Favorites')
                imgui.Text('Right-Click on a zone to select/deselect Favorite status.')
                for index, zone in ipairs(structured_zones) do
-                  if ((#search_term > 2 and string.find(zone.name:lower(), search_term:lower())) and zone.favorite) or
-                     #search_term < 1 and zone.favorite then
+                  if zone.favorite and matches_search(zone.name, zone.shortname) then
                      if zone.expansion ~= curr_expansion then
                         imgui.TextColored(1, .89, .25, 1, zone.expansion)
                      end
@@ -310,7 +357,7 @@ local function draw_main_window()
                imgui.BeginChild('ZonesByExpansion')
                imgui.Text('Right-Click on a zone to select/deselect Favorite status.')
                for index, zone in ipairs(structured_zones) do
-                  if (#search_term > 1 and string.find(zone.name:lower(), search_term:lower())) or #search_term < 2 then
+                  if matches_search(zone.name, zone.shortname) then
                      if zone.expansion ~= curr_expansion then
                         imgui.TextColored(1, .89, .25, 1, zone.expansion)
                      end
@@ -358,7 +405,8 @@ local function draw_main_window()
             if imgui.BeginTabItem('Ladon View') then
                imgui.BeginChild('LadonZones')
                if imgui.BeginTable('ladon', 3,
-                      ImGuiTableFlags.Sortable + ImGuiTableFlags.Resizable + ImGuiTableFlags.Borders) then
+                      ImGuiTableFlags.Sortable + ImGuiTableFlags.Resizable + ImGuiTableFlags.Borders +
+                      ImGuiTableFlags.NoSavedSettings) then
                   imgui.TableSetupColumn('ZoneID', (ImGuiTableColumnFlags.DefaultSort + ImGuiTableColumnFlags.WidthFixed
                      ),
                      20.0, ColumnID_ID)
@@ -381,7 +429,7 @@ local function draw_main_window()
                   end
 
                   for _, zone in ipairs(ladon_zones) do
-                     if (#search_term > 1 and string.find(zone[2]:lower(), search_term:lower())) or #search_term < 2 then
+                     if matches_search(zone[2], zone[3]) then
                         imgui.TableNextRow()
                         imgui.TableNextColumn()
                         imgui.Text(tostring(zone[1]))
@@ -400,6 +448,19 @@ local function draw_main_window()
                imgui.EndTabItem()
             end
 
+            if imgui.BeginTabItem('Themes') then
+               imgui.BeginChild('Themes')
+               for _, name in ipairs(theme_names) do
+                  if imgui.Selectable(name, name == themeName) and name ~= themeName then
+                     themeName = name
+                     Settings.Magellan.theme = name
+                     save_settings()
+                  end
+               end
+               imgui.EndChild()
+               imgui.EndTabItem()
+            end
+
             imgui.EndTabBar()
          else
             imgui.SetWindowSize(imgui.GetWindowWidth(), collapsed_window_height)
@@ -411,7 +472,7 @@ local function draw_main_window()
    imgui.End()
 end
 
-mq.imgui.init(application_name, imTheme.new(themeName, draw_main_window))
+mq.imgui.init(application_name, imTheme.new(function() return themeName end, draw_main_window))
 
 -- Inialize the event for Nav recording waypoints
 mq.event('MQNav Waypoint Recorded', '#*#Recorded waypoint:#*#', reload_waypoints)
