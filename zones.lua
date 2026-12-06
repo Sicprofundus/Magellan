@@ -677,5 +677,13 @@ local zones_heirarchy = {
    spite = 'Labyrinth of Spite',
    ruinedrelic = 'Ruined Relic'
    },
+   ['The Favors of Fortune'] = {
+      polove = 'Amaranth, Plane of Love',
+      podesire = 'Emberheart, Plane of Desire',
+      pogreed = 'Avarice, Plane of Greed',
+      pomad = 'Bedlam, Plane of Madness',
+      poluck = 'Serendyl, Plane of Luck',
+      poguile = 'Averness, Plane of Guile',
+   },
 }
 return zones_heirarchy

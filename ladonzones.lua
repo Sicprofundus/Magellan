@@ -3561,4 +3561,40 @@ return
 		[2] = "Labyrinth of Spite",
 		[3] = "spite",
 	},
+	[594] =
+	{
+		[1] = 888,
+		[2] = "Amaranth, Plane of Love",
+		[3] = "polove",
+	},
+	[595] =
+	{
+		[1] = 889,
+		[2] = "Emberheart, Plane of Desire",
+		[3] = "podesire",
+	},
+	[596] =
+	{
+		[1] = 890,
+		[2] = "Avarice, Plane of Greed",
+		[3] = "pogreed",
+	},
+	[597] =
+	{
+		[1] = 891,
+		[2] = "Bedlam, Plane of Madness",
+		[3] = "pomad",
+	},
+	[598] =
+	{
+		[1] = 892,
+		[2] = "Serendyl, Plane of Luck",
+		[3] = "poluck",
+	},
+	[599] =
+	{
+		[1] = 893,
+		[2] = "Averness, Plane of Guile",
+		[3] = "poguile",
+	},
 }
